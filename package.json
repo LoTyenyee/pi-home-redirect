@@ -1,0 +1,20 @@
+{
+  "name": "pi-home-redirect",
+  "version": "0.1.0",
+  "description": "pi 扩展：从主目录启动 pi 时，自动切换工作目录到临时目录（默认 /tmp/pi）",
+  "type": "module",
+  "author": "LoTyenyee",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LoTyenyee/pi-home-redirect.git"
+  },
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}
