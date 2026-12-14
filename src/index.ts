@@ -5,7 +5,7 @@
  * - 仅当 pi 进程启动时的工作目录恰好是 $HOME（os.homedir()）时生效；
  *   其他任何目录启动都原样工作，不做任何拦截。
  * - 生效后在扩展工厂函数里（赶在其他插件的 session_start 之前）
- *   mkdir + process.chdir() 到目标目录（默认 /tmp/pi），
+ *   mkdir（不存在则创建）+ process.chdir() 到目标目录（默认 ~/.pi/tmp），
  *   让此后用 process.cwd() 的插件拿到的是临时目录；
  *   同时拦截 tool_call / user_bash / 系统提示，
  *   把 pi 内置工具（bash/read/write/edit/grep/find/ls）的相对路径
@@ -23,7 +23,7 @@
  *
  * 关闭 / 自定义：
  * - PI_ALLOW_HOME_START=1（或 PI_NO_HOME_REDIRECT=1）启动时不跳转；
- * - PI_HOME_REDIRECT_TARGET=<dir> 改跳转目标（默认 /tmp/pi）；
+ * - PI_HOME_REDIRECT_TARGET=<dir> 改跳转目标（默认 ~/.pi/tmp）；
  * - /home-redirect 命令查看当前跳转状态。
  *
  * 诊断日志写到 <agentDir>/home-redirect.log（默认 ~/.pi/agent/home-redirect.log）。
@@ -33,7 +33,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { createLocalBashOperations, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-const TARGET = process.env.PI_HOME_REDIRECT_TARGET || "/tmp/pi";
+const TARGET = process.env.PI_HOME_REDIRECT_TARGET || join(homedir(), ".pi", "tmp");
 const DISABLED =
   isTruthyEnv(process.env.PI_ALLOW_HOME_START) || isTruthyEnv(process.env.PI_NO_HOME_REDIRECT);
 const DEBUG = isTruthyEnv(process.env.PI_HOME_REDIRECT_DEBUG);

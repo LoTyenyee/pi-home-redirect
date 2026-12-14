@@ -1,6 +1,6 @@
 # pi-home-redirect
 
-在主目录（`$HOME`）里启动 pi 时，自动把工作目录切到临时目录 `/tmp/pi`，避免某些插件在主目录下扫描或折腾文件。在其他任何目录启动，行为和没装这个扩展一样。
+在主目录（`$HOME`）里启动 pi 时，自动把工作目录切到临时目录 `~/.pi/tmp`（不存在会自动创建），避免某些插件在主目录下扫描或折腾文件。在其他任何目录启动，行为和没装这个扩展一样。
 
 ## 为什么需要它
 
@@ -10,7 +10,7 @@
 
 | 启动 pi 时的目录 | 实际工作目录 |
 |---|---|
-| `$HOME`（主目录） | `/tmp/pi`（或 `PI_HOME_REDIRECT_TARGET` 指定的目录） |
+| `$HOME`（主目录） | `~/.pi/tmp`（或 `PI_HOME_REDIRECT_TARGET` 指定的目录） |
 | 其他任何目录 | 不变 |
 
 ## 安装
@@ -48,14 +48,14 @@ pi remove /path/to/pi-home-redirect
 
 ## 用法
 
-装好后什么都不用配：在主目录里启动 `pi`，工作目录会自动变成 `/tmp/pi`，第一次启动时会弹一条提示，页脚状态栏也会显示正在跳转。
+装好后什么都不用配：在主目录里启动 `pi`，工作目录会自动变成 `~/.pi/tmp`，第一次启动时会弹一条提示，页脚状态栏也会显示正在跳转。
 
 两个环境变量可调：
 
 | 变量 | 作用 |
 |---|---|
 | `PI_ALLOW_HOME_START=1` | 本次启动不跳转，就在主目录里运行（别名 `PI_NO_HOME_REDIRECT=1` 同样有效） |
-| `PI_HOME_REDIRECT_TARGET=<目录>` | 改跳转目标目录，默认 `/tmp/pi` |
+| `PI_HOME_REDIRECT_TARGET=<目录>` | 改跳转目标目录，默认 `~/.pi/tmp` |
 
 例如：
 
@@ -66,7 +66,7 @@ PI_HOME_REDIRECT_TARGET=/tmp/my-scratch pi       # 换一个临时目录
 
 会话里输入 `/home-redirect` 可以查看当前状态：启动目录、目标目录，以及 `ctx.cwd`、`sessionCwd`、`process.cwd` 三个值分别是什么。排查问题时每次启动的诊断日志会写到 `~/.pi/agent/home-redirect.log`。
 
-注意：所有从主目录启动的 pi 会话共用同一个目标目录（默认 `/tmp/pi`）。这是一个临时工作区，会话文件本身各存在各的目录里，但你在里面建的文件是共享的——别在里面放互相冲突的东西。
+注意：所有从主目录启动的 pi 会话共用同一个目标目录（默认 `~/.pi/tmp`）。这是一个临时工作区，会话文件本身各存在各的目录里，但你在里面建的文件是共享的——别在里面放互相冲突的东西。
 
 ## 它是怎么工作的
 
@@ -83,8 +83,8 @@ pi 在启动早期就把工作目录固定下来了，后面加载扩展时已�
   ```sh
   pi() {
     if [ "$PWD" = "$HOME" ]; then
-      mkdir -p /tmp/pi
-      (cd /tmp/pi && command pi "$@")
+      mkdir -p "$HOME/.pi/tmp"
+      (cd "$HOME/.pi/tmp" && command pi "$@")
     else
       command pi "$@"
     fi
