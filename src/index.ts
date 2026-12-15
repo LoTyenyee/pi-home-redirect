@@ -15,8 +15,9 @@
  * 已知局限（扩展机制使然，纯插件方案无法完全避免）：
  * - ctx.cwd 仍是原始 $HOME：用 ctx.cwd 的第三方插件 / 自定义工具
  *   看到的仍是主目录。彻底的解法是 shell wrapper（见 README）。
- *   注：sessionManager.getCwd() 与新会话的存档头会被同步改成目标目录，
- *   走这两条路径的代码（页脚等）看到的是目标目录。
+ *   注：sessionManager.getCwd()、会话目录（sessionDir）与新会话的存档头
+ *   会被同步改成目标目录，走这些路径的代码（页脚、/resume 列表等）看到的
+ *   是目标目录。
  * - 已落盘的旧会话只改内存中的会话头，磁盘文件保持不变。
  * - 启动时在 $HOME 加载的项目级资源（AGENTS.md、.pi/extensions 等）
  *   已在跳转前被解析，无法回滚。
@@ -28,9 +29,9 @@
  *
  * 诊断日志写到 <agentDir>/home-redirect.log（默认 ~/.pi/agent/home-redirect.log）。
  */
-import { appendFileSync, mkdirSync, realpathSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { createLocalBashOperations, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const TARGET = process.env.PI_HOME_REDIRECT_TARGET || join(homedir(), ".pi", "tmp");
@@ -50,6 +51,20 @@ function canonical(p: string): string {
   } catch {
     return resolve(p);
   }
+}
+
+function expandTilde(p: string): string {
+  if (p === "~") return homedir();
+  if (p.startsWith("~/") || (process.platform === "win32" && p.startsWith("~\\"))) {
+    return join(homedir(), p.slice(2));
+  }
+  return p;
+}
+
+/** 与 pi 的 getDefaultSessionDirPath() 使用相同的目录编码规则。 */
+function encodeSessionDirName(cwd: string): string {
+  const resolved = resolve(expandTilde(cwd));
+  return `--${resolved.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
 }
 
 function bashSingleQuote(s: string): string {
@@ -111,19 +126,79 @@ export default function (pi: ExtensionAPI): void {
     );
     if (!isRedirectedCtx(ctx.cwd)) return;
     applyChdir();
+
+    const defaultSessionsRoot = (): string => {
+      const envDir = process.env.PI_CODING_AGENT_DIR;
+      const agentDir = envDir ? expandTilde(envDir) : join(homedir(), ".pi", "agent");
+      return join(resolve(agentDir), "sessions");
+    };
+    const isDefaultSessionDirFor = (sessionDir: string | undefined, cwd: string): boolean => {
+      if (!sessionDir) return false;
+      const resolved = resolve(expandTilde(sessionDir));
+      return (
+        basename(dirname(resolved)) === "sessions" &&
+        basename(resolved) === encodeSessionDirName(cwd)
+      );
+    };
+    const targetSessionDir = (currentSessionDir: string | undefined): string => {
+      const encodedTarget = encodeSessionDirName(TARGET);
+      if (currentSessionDir) {
+        const resolved = resolve(expandTilde(currentSessionDir));
+        if (basename(dirname(resolved)) === "sessions") {
+          return join(dirname(resolved), encodedTarget);
+        }
+      }
+      return join(defaultSessionsRoot(), encodedTarget);
+    };
+    const sameDir = (a: string, b: string): boolean =>
+      resolve(a) === resolve(b) || canonical(a) === canonical(b);
+
     // 让走 sessionManager.getCwd() 的代码（页脚、部分插件）也看到目标目录。
     // sessionManager.cwd 是普通属性、getHeader() 返回活引用；新会话此时尚未落盘，
     // 改会话头即等于改存档头（之后 resume 时 runner cwd 直接就是目标目录）。
     // 已落盘的旧会话只改内存，磁盘上的头保持不变。runner.cwd（ctx.cwd）无 setter，改不了。
+    // sessionManager.sessionDir 也要跟着 cwd 换到目标目录对应的默认 session 目录，
+    // 否则 usesDefaultSessionDir() 为 false，/resume 的 All 只会扫描旧的空目录。
     try {
-      const sm = ctx.sessionManager as unknown as { cwd: string; getHeader?: () => { cwd: string } | null };
-      if (canonical(sm.cwd) === HOME) {
+      const sm = ctx.sessionManager as unknown as {
+        cwd: string;
+        sessionDir?: string;
+        sessionFile?: string;
+        getHeader?: () => { cwd: string } | null;
+        getSessionDir?: () => string;
+      };
+      const oldSessionDir = sm.getSessionDir?.() ?? sm.sessionDir;
+      const wasHomeCwd = canonical(sm.cwd) === HOME;
+      if (wasHomeCwd) {
         sm.cwd = TARGET;
         const header = sm.getHeader?.();
         if (header) header.cwd = TARGET;
       }
+
+      const followsHomeDefault =
+        oldSessionDir !== undefined && isDefaultSessionDirFor(oldSessionDir, HOME);
+      const syncFromHome =
+        oldSessionDir === undefined ? wasHomeCwd : followsHomeDefault;
+      const alreadyTargetDir = isDefaultSessionDirFor(oldSessionDir, TARGET);
+      if (syncFromHome || alreadyTargetDir) {
+        const nextSessionDir = targetSessionDir(oldSessionDir);
+        mkdirSync(nextSessionDir, { recursive: true });
+        if (oldSessionDir === undefined || !sameDir(oldSessionDir, nextSessionDir)) {
+          // 新建但尚未落盘的会话文件路径在建 SessionManager 时已按旧 sessionDir 算好，
+          // 要一起挪到新目录；已落盘的旧会话保留原文件路径，不改磁盘上的存档位置。
+          if (
+            sm.sessionFile &&
+            oldSessionDir &&
+            !existsSync(sm.sessionFile) &&
+            sameDir(dirname(sm.sessionFile), oldSessionDir)
+          ) {
+            sm.sessionFile = join(nextSessionDir, basename(sm.sessionFile));
+          }
+          sm.sessionDir = nextSessionDir;
+        }
+      }
     } catch (err) {
-      logLine(`sessionManager cwd rewrite failed: ${String(err)}`);
+      logLine(`sessionManager cwd/sessionDir rewrite failed: ${String(err)}`);
     }
     if (ctx.hasUI) {
       try {
